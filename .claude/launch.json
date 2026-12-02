@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "vorschau",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "const h=require('http'),f=require('fs'),p=require('path');h.createServer((q,s)=>{const u=decodeURIComponent(q.url.split('?')[0]);const file=p.join('C:/Users/Ronald/addon betterbahn',u).split(p.sep).join('/');if(!file.startsWith('C:/Users/Ronald/addon betterbahn')||!f.existsSync(file)||f.statSync(file).isDirectory()){s.writeHead(404);return s.end('not found')}s.writeHead(200,{'Cache-Control':'no-store','Content-Type':u.endsWith('.html')?'text/html; charset=utf-8':u.endsWith('.js')?'text/javascript; charset=utf-8':'application/octet-stream'});f.createReadStream(file).pipe(s)}).listen(4188)"],
+      "port": 4188
+    }
+  ]
+}

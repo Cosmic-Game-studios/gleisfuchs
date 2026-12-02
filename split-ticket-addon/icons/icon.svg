@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Gleisfuchs: Hochgeschwindigkeitszug von vorn, in der Farbe des Addons (kein DB-Rot) -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3658e0"/>
+      <stop offset="1" stop-color="#1b3293"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9e0f6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22357f"/>
+      <stop offset="1" stop-color="#0b1236"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+
+  <!-- Gleise -->
+  <path d="M46 106 L30 124 M82 106 L98 124" stroke="#a9b8f2" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Zugfront: flache, breite Nase mit schrägen Schultern -->
+  <path d="M24 98 C24 78 28 58 38 42 C46 29 54 24 64 24 C74 24 82 29 90 42 C100 58 104 78 104 98 C104 104 100 108 94 108 L34 108 C28 108 24 104 24 98 Z" fill="url(#body)"/>
+
+  <!-- Breite Panoramascheibe -->
+  <path d="M38 60 C42 44 51 34 64 34 C77 34 86 44 90 60 C91 64 89 66 85 66 L43 66 C39 66 37 64 38 60 Z" fill="url(#glass)"/>
+  <path d="M47 47 C51 41 57 38 64 38" stroke="#ffffff" stroke-opacity=".4" stroke-width="3" stroke-linecap="round" fill="none"/>
+
+  <!-- Zierstreifen in Addon-Blau, folgt der Form -->
+  <path d="M27 80 C45 76 83 76 101 80 L102 87 C83 83 45 83 26 87 Z" fill="#2442b8"/>
+
+  <!-- Schmale, schräge Scheinwerfer -->
+  <path d="M33 94 L49 92 C51 92 52 93 52 95 L52 97 L33 98 C31 98 31 94 33 94 Z" fill="#ffd866"/>
+  <path d="M95 94 L79 92 C77 92 76 93 76 95 L76 97 L95 98 C97 98 97 94 95 94 Z" fill="#ffd866"/>
+</svg>

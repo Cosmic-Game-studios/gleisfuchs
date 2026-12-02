@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Vorschau Gleisfuchs</title>
+<body style="font-family:sans-serif">
+<h1>Vorschau mit erfundenen Daten (kein bahn.de)</h1>
+<p>Start: lokalen Server aus .claude/launch.json, dann /test/vorschau.html öffnen.</p>
+<p><a href="/test/vorschau.html?ohne">Ohne erkannte Suche ansehen</a> ·
+	<a href="/test/vorschau.html?fenster">Als Fenster (ohne Ergebnisliste)</a> ·
+	<a href="/test/vorschau.html?keinebc">Ohne BahnCard</a></p>
+<!-- Gerüst der Ergebnisliste mit denselben Klassen wie bahn.de: Hier setzt das Addon seine Knöpfe an. -->
+<main id="liste" style="max-width:760px;margin:24px auto;padding:0 16px">
+	<div class="reiseloesung-list-page">
+		<div style="padding:12px 0;border-bottom:1px solid #ddd">Filter · Optionen (nachgestellt)</div>
+		<div class="reiseloesung-list-page__content" id="zeilen"></div>
+		<button id="spaeter" type="button" style="margin:8px 0;padding:8px 14px">Später</button>
+	</div>
+</main>
+<script>
+if (location.search.includes("fenster") || location.search.includes("ohne")) document.getElementById("liste").remove();
+// Hintergrunddienst nachgebildet: "Beide Tickets öffnen" schreibt die Links ins Protokoll.
+window.__openedTabs = [];
+// Tut so, als wäre dies die Ergebnisseite von bahn.de, und beantwortet die Anfragen
+// des Addons mit erfundenen Verbindungen Berlin → München.
+if (!location.search.includes("ohne")) {
+	history.replaceState(null, "",
+		"/buchung/fahrplan/suche#sts=true&so=Berlin%20Hbf&zo=M%C3%BCnchen%20Hbf&kl=2&r=13:" + (location.search.includes("keinebc") ? "16" : "17") + ":KLASSE_2:1" +
+		"&soid=A%3D1%40L%3D8011160%40&zoid=A%3D1%40L%3D8000261%40&sot=ST&zot=ST&hd=2026-12-15T08:00:00&hza=D&dltv=false");
+}
+
+const STOPS = [["8011160", "Berlin Hbf", 0, 0], ["8010205", "Leipzig Hbf", 70, 75], ["8010101", "Erfurt Hbf", 115, 120],
+	["8000284", "Nürnberg Hbf", 200, 205], ["8000183", "Ingolstadt Hbf", 235, 237], ["8004775", "Petershausen(Obb)", 252, 253], ["8000261", "München Hbf", 270, 270]];
+// Abfahrt in Berlin (Stunde), Zugname, Gesamtpreis, Preise der Teilstrecken "von-bis"
+const TRAINS = [
+	{ hour: 8, name: "ICE 505", price: 89.9, parts: { "0-1": 17.99, "1-6": 39.99, "0-2": 25.99, "2-6": 49.99, "0-3": 55.99, "3-6": 27.99 } },
+	// ICE 507: zwei Tickets lohnen nicht, drei schon (Berlin → Leipzig → Nürnberg → München).
+	{ hour: 10, name: "ICE 507", price: 59.9, parts: { "0-1": 29.99, "1-6": 45.99, "0-2": 35.99, "2-6": 39.99, "0-3": 49.99, "3-6": 19.99, "1-3": 5.99 } },
+	{ hour: 12, name: "ICE 509", price: 109.9, slow: 1.1, parts: { "0-1": 19.99, "1-6": 69.99, "0-2": 27.99, "2-6": 55.99, "0-3": 65.99, "3-6": 45.99 } },
+];
+const at = (train, minutes) => {
+	const total = train.hour * 60 + Math.round(minutes * (train.slow ?? 1));
+	const day = 15 + Math.floor(total / 1440), rest = total % 1440;
+	return `2026-12-${day}T${String(Math.floor(rest / 60)).padStart(2, "0")}:${String(rest % 60).padStart(2, "0")}:00`;
+};
+// Halte hinter dem Ziel der Suche: für "Ticket über das Ziel hinaus".
+const ALL = [...STOPS.slice(0, -1), ["8000261", "München Hbf", 270, 275], ["8000320", "Rosenheim", 305, 307], ["8100002", "Salzburg Hbf", 350, 350]];
+function verbindung(train, a, b) {
+	const halte = (b >= STOPS.length ? ALL : STOPS).slice(a, b + 1).map(([extId, name, arr, dep], i, all) => ({
+		id: `A=1@O=${name}@L=${extId}@`, extId, name,
+		...(i > 0 && { ankunftsZeitpunkt: at(train, arr) }),
+		...(i < all.length - 1 && { abfahrtsZeitpunkt: at(train, dep) }),
+	}));
+	return {
+		ctxRecon: `T$${train.name}$${a}$${b}`,
+		verbindungsAbschnitte: [{
+			journeyId: `J$${train.name}`,
+			halte, abfahrtsZeitpunkt: halte[0].abfahrtsZeitpunkt, ankunftsZeitpunkt: halte.at(-1).ankunftsZeitpunkt,
+			verkehrsmittel: { typ: "PUBLICTRANSPORT", name: train.name, produktGattung: "ICE", kategorie: "ICE" },
+		}],
+		// Bis Rosenheim kostet es weniger als bis München – so etwas kommt bei Sparpreisen vor.
+		angebotsPreis: { betrag: b === STOPS.length ? 44.9 : b > STOPS.length ? 129.9 : a === 0 && b === STOPS.length - 1 ? train.price : train.parts[`${a}-${b}`] ?? 60 },
+	};
+}
+
+// Speicher der Erweiterung nachgebildet (bleibt über Neuladen erhalten)
+const stored = (key) => JSON.parse(localStorage.getItem(`addon-${key}`) ?? "null") ?? undefined;
+window.chrome = { storage: { local: { get: async (key) => ({ [key]: stored(key) }), set(values) { for (const [key, value] of Object.entries(values)) localStorage.setItem(`addon-${key}`, JSON.stringify(value)); } } }, runtime: { onMessage: { addListener() {} }, sendMessage: async (message) => { if (message.type === "split-ticket:open-tabs") window.__openedTabs.push(...message.urls); return { ok: true }; } } };
+window.fetch = async (url, init) => {
+	await new Promise((resolve) => setTimeout(resolve, 250));
+	let data;
+	if (url.endsWith("/teilen")) data = { vbid: "vorschau-" + JSON.parse(init.body).zielOrt };
+	else if (url.includes("/verbindung/")) data = { hinfahrtDatum: "2026-12-15T08:00:00", hinfahrtRecon: "x" };
+	else if (url.includes("/reiseloesung/fahrt")) {
+		const name = decodeURIComponent(url.split("journeyId=")[1]).slice(2);
+		const train = [...TRAINS, { hour: 12.5, name: "ICE 1509" }].find((entry) => entry.name === name) ?? TRAINS[0];
+		data = { halte: verbindung(train, 0, ALL.length - 1).verbindungsAbschnitte[0].halte };
+	}
+	else if (url.endsWith("/tagesbestpreis")) {
+		const body = JSON.parse(init.body);
+		const index = (field) => ALL.findIndex(([extId]) => body[field].includes(`L=${extId}@`));
+		const a = index("abfahrtsHalt"), b = index("ankunftsHalt");
+		const entry = (train) => {
+			const { angebotsPreis, ...rest } = verbindung(train, a, b);
+			return { abPreis: angebotsPreis, teilpreis: false, verbindung: rest };
+		};
+		data = { intervalle: [
+			{ bis: "2026-12-15T07:00:00", verbindungen: [entry({ ...TRAINS[1], hour: 6, name: "ICE 501", price: 74.9 })] },
+			{ ab: "2026-12-15T07:00:00", bis: "2026-12-15T10:00:00", verbindungen: [entry(TRAINS[0])] },
+			// ICE 1509 steht nicht in der Liste: ein späterer, günstiger Zug für den Tipp "Anderer Zug".
+			{ ab: "2026-12-15T10:00:00", bis: "2026-12-15T13:00:00", verbindungen: [entry(TRAINS[1]), entry(TRAINS[2]), entry({ hour: 12.5, name: "ICE 1509", price: 99.9, parts: { "2-6": 29.99 } })] },
+			{ ab: "2026-12-15T13:00:00", bis: "2026-12-15T16:00:00", verbindungen: [entry({ ...TRAINS[2], hour: 14, name: "ICE 511", price: 99.9 })] },
+			{ ab: "2026-12-15T16:00:00", bis: "2026-12-15T19:00:00", verbindungen: [entry({ ...TRAINS[0], hour: 17, name: "ICE 515", price: 119.9 })] },
+			{ ab: "2026-12-15T19:00:00", verbindungen: [entry({ ...TRAINS[1], hour: 19, name: "IC 2019", price: 49.9, slow: 1.3 })] },
+		] };
+	}
+	else if (url.endsWith("/recon")) data = { verbindungen: [verbindung(TRAINS[0], 0, STOPS.length - 1)] };
+	else {
+		const body = JSON.parse(init.body);
+		const index = (field) => ALL.findIndex(([extId]) => body[field].includes(`L=${extId}@`));
+		const a = index("abfahrtsHalt"), b = index("ankunftsHalt");
+		// Liste: alle Züge. Teilstrecke: nur Züge, die ab der angefragten Zeit fahren.
+		data = { verbindungen: TRAINS.filter((train) => at(train, STOPS[a][3]) >= body.anfrageZeitpunkt).map((train) => verbindung(train, a, b)) };
+	}
+	return { ok: true, status: 200, json: async () => data };
+};
+</script>
+<script src="/split-ticket-addon/src/core.js"></script>
+<script src="/split-ticket-addon/src/content.js"></script>
+<script>
+// Ergebnisliste nachgestellt: Zeilen mit den Klassen von bahn.de, und – wie page-bridge.js auf
+// bahn.de – die Antwort der Seite als Nachricht. "Später" lädt eine weitere Seite nach.
+const zeilen = document.getElementById("zeilen");
+const preis = (amount) => amount.toFixed(2).replace(".", ",") + " €";
+function zeile(train) {
+	const raw = verbindung(train, 0, STOPS.length - 1);
+	const [from, to] = [raw.verbindungsAbschnitte[0].abfahrtsZeitpunkt, raw.verbindungsAbschnitte[0].ankunftsZeitpunkt].map((iso) => iso.slice(11, 16));
+	const item = document.createElement("div");
+	item.className = "reiseloesung__item";
+	item.style.cssText = "display:flex;margin:12px 0;background:#fff;border:1px solid #ddd;border-radius:8px;min-height:150px";
+	item.innerHTML = `
+		<div class="reiseplan" style="flex:1;padding:16px 24px">
+			<div class="reiseplan__zeiten"><h2 style="margin:0;font-size:20px">
+				<time class="reiseplan__uebersicht-uhrzeit-sollzeit">${from}</time> – <time class="reiseplan__uebersicht-uhrzeit-sollzeit">${to}</time></h2></div>
+			<div style="margin-top:10px;padding:4px;border-radius:4px;background:#282d37;color:#fff;text-align:center;font-weight:700">
+				<span class="test-verbindungsabschnittVisualisierung-verkehrsmittelText">${train.name}</span></div>
+			<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:13px"><span>Berlin Hbf</span><span>München Hbf</span></div>
+		</div>
+		<div class="reiseloesung__item-right" style="position:relative;width:213px;padding:34px 16px 16px;border-left:1px solid #ddd;display:grid;align-content:start;justify-items:end;gap:8px">
+			<span style="position:absolute;top:6px;right:10px;color:#ec0016">⋮</span>
+			<div><small>ab</small> <b style="font-size:22px">${preis(train.price)}</b></div>
+			<button type="button" style="width:165px;padding:8px;border:0;border-radius:4px;background:#ec0016;color:#fff;font-weight:700">Weiter</button>
+		</div>`;
+	zeilen.append(item);
+	return raw;
+}
+function seiteLaedt(trains, paged) {
+	const verbindungen = trains.map(zeile);
+	const search = SplitCore.parseSearchFromUrl(location.href);
+	const body = { ...SplitCore.buildListBody(search, search.opts), ...(paged && { pagingReference: "spaeter" }) };
+	window.postMessage({ source: "split-ticket-bridge", kind: "fahrplan", body, response: { verbindungen }, at: Date.now() }, location.origin);
+}
+if (document.getElementById("liste")) {
+	seiteLaedt(TRAINS.slice(0, 2), false);
+	document.getElementById("spaeter").onclick = (event) => {
+		event.target.remove();
+		seiteLaedt(TRAINS.slice(2), true);
+	};
+}
+</script>
