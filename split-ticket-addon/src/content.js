@@ -383,14 +383,123 @@
 
 	/** Was für diese Tagesabfrage schon da ist – ohne eine Anfrage zu stellen. Sonst null. */
 	async function peekDay(body) {
+		const found = [];
 		const cached = dayCache.get(Core.requestKey(body));
-		if (!cached || Date.now() - cached.at >= DAY_CACHE_MS) return null;
+		if (cached && Date.now() - cached.at < DAY_CACHE_MS) {
+			try {
+				found.push(...(await cached.pending).flatMap((slot) => slot.verbindungen));
+			} catch {
+				// Die Tagesabfrage ist gescheitert: dann zählt nur das Gedächtnis unten.
+			}
+		}
+		found.push(...poolTrips(body));
+		return found.length ? { verbindungen: found } : null;
+	}
+
+	// ------------------------------------------------ Gedächtnis je Teilstrecke
+	// Jede Fahrt mit Preis, die irgendeine Antwort von bahn.de enthielt – auf eine Anfrage des
+	// Addons oder auf eine der Seite selbst (mitgelesen) –, eine Stunde lang. Abgelegt nach
+	// Start, Ziel, Reisetag, Klasse und Reisenden. Braucht die Suche später genau diese Fahrt
+	// (dieselben Züge, dieselben Zeiten), steht ihr Preis schon da: Die Anfrage entfällt.
+	// Bleibt über Neuladen und andere bahn.de-Tabs erhalten.
+	const POOL_KEY = "tripPool";
+	const MAX_POOL_ROUTES = 60;
+	const MAX_POOL_TRIPS = 40; // je Strecke und Tag
+	const tripPool = new Map(); // Schlüssel → Map(Fahrt → { at, raw })
+	let poolTimer = 0;
+
+	/** Schlüssel einer Strecke: Bahnhöfe, Tag und alles, was den Preis bestimmt. */
+	function poolKey(body, from, to, day) {
+		let key;
 		try {
-			return { verbindungen: (await cached.pending).flatMap((slot) => slot.verbindungen) };
+			key = JSON.parse(Core.requestKey({ ...body, abfahrtsHalt: from, ankunftsHalt: to }));
 		} catch {
 			return null;
 		}
+		if (!key.from || !key.to || !day) return null;
+		return JSON.stringify([key.from, key.to, day, key.klasse, key.reisende, key.deutschlandTicket]);
 	}
+
+	const tripId = (raw) =>
+		(raw.verbindungsAbschnitte ?? [])
+			.map((abschnitt) => `${abschnitt.verkehrsmittel?.name ?? ""}@${abschnitt.abfahrtsZeitpunkt ?? ""}`)
+			.join("|");
+
+	function poolPut(key, raw, at) {
+		if (!key) return;
+		let trips = tripPool.get(key);
+		if (!trips) {
+			if (tripPool.size >= MAX_POOL_ROUTES) tripPool.delete(tripPool.keys().next().value);
+			tripPool.set(key, (trips = new Map()));
+		}
+		const id = tripId(raw);
+		const known = trips.get(id);
+		if (known && known.at > at) return;
+		trips.delete(id);
+		if (trips.size >= MAX_POOL_TRIPS) trips.delete(trips.keys().next().value);
+		trips.set(id, { at, raw });
+	}
+
+	/**
+	 * Merkt sich die Fahrten einer Antwort. Abgelegt wird unter den Bahnhöfen der Anfrage und
+	 * unter denen, an denen die Fahrt wirklich beginnt und endet – beides kann die Suche brauchen.
+	 */
+	function poolAdd(body, verbindungen, at = Date.now()) {
+		// Nur Sitzplatz oder mit Fahrrad: andere Preise, taugen nicht zum Vergleich.
+		if (!body || body.sitzplatzOnly || body.bikeCarriage) return;
+		let added = false;
+		for (const full of verbindungen ?? []) {
+			// Ohne Preis oder mit Teilpreis ist nichts gewonnen: Dann fragt die Suche lieber selbst.
+			if (typeof full?.angebotsPreis?.betrag !== "number" || full.hasTeilpreis) continue;
+			const raw = Core.slimVerbindung(full);
+			const journey = Core.normalizeJourney(raw);
+			if (journey.legs.length === 0) continue;
+			const day = String(journey.legs[0].departure ?? "").slice(0, 10);
+			poolPut(poolKey(body, body.abfahrtsHalt, body.ankunftsHalt, day), raw, at);
+			poolPut(poolKey(body, journey.legs[0].from.extId, journey.legs.at(-1).to.extId, day), raw, at);
+			added = true;
+		}
+		if (added) persistPool();
+	}
+
+	/** Gemerkte Fahrten für diese Anfrage (gleiche Strecke, gleicher Tag, gleiche Reisende). */
+	function poolTrips(body) {
+		const day = String(body.anfrageZeitpunkt ?? "").slice(0, 10);
+		const trips = tripPool.get(poolKey(body, body.abfahrtsHalt, body.ankunftsHalt, day));
+		if (!trips) return [];
+		const now = Date.now();
+		return [...trips.values()].filter((entry) => now - entry.at < DAY_CACHE_MS).map((entry) => entry.raw);
+	}
+
+	function persistPool() {
+		clearTimeout(poolTimer);
+		poolTimer = setTimeout(() => {
+			const now = Date.now();
+			const fresh = {};
+			for (const [key, trips] of tripPool) {
+				const entries = [...trips.values()].filter((entry) => now - entry.at < DAY_CACHE_MS);
+				if (entries.length) fresh[key] = entries;
+				else tripPool.delete(key);
+			}
+			// Passt es nicht in den Speicher, bleibt es eben beim Merken bis zum Neuladen.
+			Promise.resolve(chrome.storage.local.set({ [POOL_KEY]: fresh })).catch(() => {});
+		}, 2000);
+	}
+
+	const poolReady = chrome.storage.local
+		.get(POOL_KEY)
+		.then((saved) => {
+			for (const [key, entries] of Object.entries(saved?.[POOL_KEY] ?? {})) {
+				for (const entry of entries ?? []) {
+					if (entry?.raw && Date.now() - entry.at < DAY_CACHE_MS) poolPut(key, entry.raw, entry.at);
+				}
+			}
+		})
+		.catch(() => {});
+
+	// Laufwege von Zügen (alle Halte): ändern sich am Tag nicht, also eine Stunde merken –
+	// egal ob das Addon gefragt hat oder die Seite (beim Aufklappen einer Fahrt).
+	const runCache = new Map(); // Fahrtkennung → { at, pending }
 
 	// ------------------------------------------------ Aus gesehenen Preisen lernen
 	// Je Bahnhofspaar merkt sich das Addon lokal, wie teuer ein Teil-Ticket im Verhältnis zu
@@ -514,12 +623,28 @@
 		scheduleRows();
 	}
 
-	function takeFromPage(kind, body, response) {
-		const at = Date.now();
+	function takeFromPage(kind, body, response, at = Date.now()) {
+		if (kind === "fahrt") {
+			// Die Seite hat den Laufweg eines Zuges geladen: Das Addon muss ihn nicht mehr holen.
+			if (body.journeyId && Array.isArray(response?.halte)) {
+				if (runCache.size >= 100) runCache.clear();
+				runCache.set(String(body.journeyId), { at, pending: Promise.resolve(response) });
+			}
+			return;
+		}
+		if (kind === "recon") {
+			// Die Seite hat eine einzelne Fahrt mit aktuellem Preis nachgeladen (Klick auf eine Fahrt).
+			if (response?.verbindungen?.length) {
+				poolAdd(body, response.verbindungen, at);
+				rememberTrips(response.verbindungen, at);
+			}
+			return;
+		}
 		if (kind === "tagesbestpreis") {
 			const slots = toSlots(response);
 			if (!slots.some((slot) => slot.verbindungen.length)) return;
 			rememberTrips(slots.flatMap((slot) => slot.verbindungen), at);
+			poolAdd(body, slots.flatMap((slot) => slot.verbindungen), at);
 			if (body.pagingReference) return;
 			const key = Core.requestKey(body);
 			dayCache.set(key, { at, pending: Promise.resolve(slots) });
@@ -527,6 +652,8 @@
 			persistDays();
 		} else if (kind === "fahrplan" && response?.verbindungen?.length) {
 			rememberTrips(response.verbindungen, at);
+			// Jede Fahrt mit Preis kann später ein Teil-Ticket sein – auch aus "Früher"/"Später".
+			poolAdd(body, response.verbindungen, at);
 			// "Früher"/"Später" ist keine eigene Suche: nur zum Wiedererkennen der Zeilen.
 			if (body.pagingReference) return;
 			if (pageLists.size >= 20) pageLists.clear();
@@ -538,11 +665,13 @@
 		const data = event.data;
 		if (event.source !== window || event.origin !== location.origin) return;
 		if (data?.source !== "split-ticket-bridge" || !data.body || !data.response) return;
-		cacheReady.then(() => takeFromPage(data.kind, data.body, data.response));
+		// Nachgereichte Antworten behalten ihr Alter: Was vor einer Stunde kam, gilt nicht als neu.
+		const at = Math.min(Date.now(), Number(data.at) || Date.now());
+		Promise.all([cacheReady, poolReady]).then(() => takeFromPage(data.kind, data.body, data.response, at));
 	});
 	// Antworten von vor unserem Start nachreichen lassen; die erste eigene Anfrage wartet kurz darauf.
 	window.postMessage({ source: "split-ticket-addon", type: "replay" }, location.origin);
-	const pageReplayed = Promise.all([cacheReady, new Promise((done) => setTimeout(done, 150))]);
+	const pageReplayed = Promise.all([cacheReady, poolReady, new Promise((done) => setTimeout(done, 150))]);
 
 	/** Die Ergebnisliste, die bahn.de für genau diese Suche schon geladen hat, sonst null. */
 	async function pageList(body) {
@@ -556,10 +685,21 @@
 			request(`/web/api/angebote/verbindung/${encodeURIComponent(vbid)}`),
 		recon: (body) => request("/web/api/angebote/recon", body),
 		// Laufweg eines Zuges: alle Halte, auch die hinter dem Ziel der Fahrt.
-		trainRun: (journeyId) => request(`/web/api/reiseloesung/fahrt?journeyId=${encodeURIComponent(journeyId)}`),
+		trainRun: (journeyId) => {
+			const key = String(journeyId);
+			const cached = runCache.get(key);
+			if (cached && Date.now() - cached.at < DAY_CACHE_MS) return cached.pending;
+			const pending = request(`/web/api/reiseloesung/fahrt?journeyId=${encodeURIComponent(journeyId)}`);
+			pending.catch(() => runCache.delete(key));
+			if (runCache.size >= 100) runCache.clear();
+			runCache.set(key, { at: Date.now(), pending });
+			return pending;
+		},
 		list: async (body) => (await pageList(body)) ?? request("/web/api/angebote/fahrplan", body),
 		pageList,
 		daySlots,
+		// Was schon bekannt ist, ohne Anfrage: Tagesabfragen und das Gedächtnis je Teilstrecke.
+		peekDay,
 		// Erzeugt bei bahn.de einen Link zu genau einer Fahrt (dieselbe Funktion wie "Teilen").
 		share: (body) => {
 			// Derselbe Abschnitt kommt in mehreren Aufteilungen vor: den Link nur einmal holen.
@@ -583,7 +723,10 @@
 			if (cached && Date.now() - cached.at < DAY_CACHE_MS) return cached.pending;
 
 			const pending = request("/web/api/angebote/fahrplan", body);
-			pending.catch(() => searchCache.delete(key));
+			pending.then(
+				(response) => poolAdd(body, response?.verbindungen),
+				() => searchCache.delete(key)
+			);
 			if (searchCache.size >= 400) searchCache.clear();
 			searchCache.set(key, { at: Date.now(), pending });
 			return pending;
@@ -3235,6 +3378,8 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 			stats.noPrice && `${stats.noPrice} ohne Preis`,
 			stats.failed && `${stats.failed} mit Fehler`,
 			stats.skipped && `${stats.skipped} noch nicht geprüft`,
+			stats.reused && `${stats.reused} ${stats.reused === 1 ? "Preis" : "Preise"} schon bekannt, ohne Anfrage`,
+			stats.spared && `${stats.spared} ${stats.spared === 1 ? "Anfrage" : "Anfragen"} gespart`,
 		].filter(Boolean);
 		return parts.length ? el("p", { class: "foot", text: `${parts.join(" · ")}.` }) : null;
 	}

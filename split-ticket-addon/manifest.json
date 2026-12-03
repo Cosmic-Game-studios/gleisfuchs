@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Gleisfuchs – Split-Tickets finden",
   "short_name": "Gleisfuchs",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Prüft für eine Verbindung auf bahn.de, ob zwei Teil-Tickets zusammen günstiger sind als ein durchgehendes Ticket. Inoffiziell, nicht von der Deutschen Bahn.",
   "icons": {
     "16": "icons/icon-16.png",

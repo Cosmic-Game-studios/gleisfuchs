@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
+<title id="t">Die Idee hinter Split-Tickets</title>
+<desc id="d">Ein Zug fährt von Berlin nach München. Ein durchgehendes Ticket kostet im Beispiel 89,90 Euro. Zwei Tickets, geteilt in Leipzig, kosten zusammen 57,98 Euro – im selben Zug.</desc>
+<style>
+.one{animation:one 12s infinite}
+.two{animation:two 12s infinite}
+.cut{animation:cut 12s infinite;transform-origin:230px 150px}
+.train{animation:ride 12s linear infinite}
+.sum{animation:sum 12s infinite}
+@keyframes one{0%,38%{opacity:1}46%,92%{opacity:.18}100%{opacity:1}}
+@keyframes two{0%,40%{opacity:0}50%,92%{opacity:1}100%{opacity:0}}
+@keyframes cut{0%,36%{opacity:0;transform:scale(.4)}44%{opacity:1;transform:scale(1.25)}50%,92%{opacity:1;transform:scale(1)}100%{opacity:0}}
+@keyframes sum{0%,56%{opacity:0;transform:translateY(8px)}64%,92%{opacity:1;transform:translateY(0)}100%{opacity:0}}
+@keyframes ride{0%{transform:translateX(0)}92%,100%{transform:translateX(620px)}}
+@media (prefers-reduced-motion:reduce){.one,.two,.cut,.train,.sum{animation:none}.one{opacity:.18}.train{transform:translateX(160px)}}
+</style>
+<rect width="760" height="300" rx="16" fill="#f5f7fd"/>
+<rect x=".5" y=".5" width="759" height="299" rx="15.5" fill="none" stroke="#d5dbf0"/>
+<text x="32" y="40" font-size="17" font-weight="700" fill="#141a33">Die Idee: gleicher Zug, gleicher Platz – nur anders bezahlt</text>
+<text x="32" y="60" font-size="12" fill="#5b6382">Beispiel mit erfundenen Preisen</text>
+
+<g class="one">
+<path d="M70 112v-10h620v10" fill="none" stroke="#141a33" stroke-width="1.5"/>
+<rect x="296" y="78" width="168" height="26" rx="13" fill="#141a33"/>
+<text x="380" y="96" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">1 Ticket · 89,90 €</text>
+</g>
+
+<line x1="70" y1="150" x2="690" y2="150" stroke="#c3cae6" stroke-width="6" stroke-linecap="round"/>
+<g class="two">
+<line x1="70" y1="150" x2="230" y2="150" stroke="#2340b5" stroke-width="6" stroke-linecap="round"/>
+<line x1="230" y1="150" x2="690" y2="150" stroke="#8fa0e6" stroke-width="6" stroke-linecap="round"/>
+<rect x="100" y="176" width="100" height="26" rx="13" fill="#2340b5"/>
+<text x="150" y="194" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">17,99 €</text>
+<rect x="410" y="176" width="100" height="26" rx="13" fill="#8fa0e6"/>
+<text x="460" y="194" font-size="13" font-weight="700" fill="#141a33" text-anchor="middle">39,99 €</text>
+</g>
+<g fill="#fff" stroke="#141a33" stroke-width="2.5">
+<circle cx="70" cy="150" r="7"/><circle cx="690" cy="150" r="7"/>
+</g>
+<g fill="#fff" stroke="#8a93b5" stroke-width="2">
+<circle cx="330" cy="150" r="4.5"/><circle cx="500" cy="150" r="4.5"/><circle cx="585" cy="150" r="4.5"/>
+</g>
+<circle cx="230" cy="150" r="4.5" fill="#fff" stroke="#8a93b5" stroke-width="2"/>
+<g class="cut"><circle cx="230" cy="150" r="9" fill="#2340b5" stroke="#fff" stroke-width="3"/></g>
+<g font-size="12" fill="#141a33" text-anchor="middle">
+<text x="70" y="136" font-weight="700">Berlin</text>
+<text x="230" y="136">Leipzig</text>
+<text x="330" y="136" fill="#5b6382">Erfurt</text>
+<text x="500" y="136" fill="#5b6382">Nürnberg</text>
+<text x="690" y="136" font-weight="700">München</text>
+</g>
+
+<g class="train">
+<g transform="translate(40 143)">
+<rect width="46" height="14" rx="5" fill="#fff" stroke="#141a33" stroke-width="1.5"/>
+<rect x="5" y="3.5" width="26" height="4" rx="1" fill="#2340b5"/>
+<path d="M36 3.5h4.5l3 4H36z" fill="#141a33"/>
+<rect y="9.5" width="46" height="1.6" fill="#ec0016"/>
+</g>
+</g>
+
+<g class="sum">
+<rect x="150" y="232" width="460" height="42" rx="12" fill="#fff" stroke="#2340b5" stroke-width="1.5"/>
+<text x="380" y="258" font-size="15" fill="#141a33" text-anchor="middle"><tspan font-weight="700">2 Tickets · 57,98 €</tspan><tspan fill="#2340b5" font-weight="700" dx="10">31,92 € gespart</tspan><tspan fill="#5b6382" font-size="12" dx="10">sitzen bleiben in Leipzig</tspan></text>
+</g>
+</svg>

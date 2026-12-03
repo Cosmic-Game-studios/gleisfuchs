@@ -829,6 +829,8 @@
 		// Andere Züge auf derselben Teilstrecke: stehen in derselben Antwort, kosten also nichts.
 		const edgeOthers = new Map(); // Kante → [Fahrt, …]
 		let asked = 0; // gesuchte Teilstrecken; eine kostet höchstens zwei Anfragen
+		const reused = new Set(); // Kanten, deren Preis ohne Anfrage aus dem Gedächtnis kam
+		let spared = 0; // zweite Tickets, deren Anfrage entfiel, weil sie nichts mehr ändern konnte
 		/** Fragt den Preis der Kante a → b ab und merkt ihn. */
 		const askEdge = async (a, b) => {
 			const spec = edgeSpec(a, b);
@@ -1001,16 +1003,64 @@
 		const nodes = splitPoints
 			.map((_, index) => index + 1)
 			.sort((a, b) => firstOrder(a) - firstOrder(b) || a - b);
+		// Vorab aus dem Gedächtnis: Was bahn.de dem Addon oder der Seite schon geliefert hat,
+		// steht ohne Anfrage fest. Je mehr Preise bekannt sind, desto mehr Anfragen entfallen.
+		if (!offline && api.peekDay) {
+			for (let a = 0; a < END; a++) {
+				for (let b = a + 1; b <= END; b++) {
+					if (!unknown(a, b)) continue;
+					if (signal?.aborted) break;
+					const spec = edgeSpec(a, b);
+					let response = null;
+					try {
+						response = await api.peekDay(buildSearchBody(spec.from, spec.to, spec.expected.departure, opts));
+					} catch {
+						// Das Gedächtnis ist nur eine Abkürzung: Fehlt es, wird normal gefragt.
+					}
+					if (!response) continue;
+					const journeys = (response.verbindungen ?? []).map(normalizeJourney);
+					const match = findMatchingJourney(journeys, spec.expected);
+					const edge = priced(match);
+					if (!edge) continue; // nichts Sicheres bekannt: bleibt ungefragt
+					const key = keyOf(a, b);
+					edges.set(key, edge);
+					edgeState.set(key, "priced");
+					edgeOthers.set(key, journeys.filter((journey) => journey !== match));
+					reused.add(key);
+				}
+			}
+			if (reused.size > 0) {
+				const option = pathOption();
+				if (option && option.total < (originalPrice.amount ?? Infinity) - 0.005) onProgress({ phase: "found", option });
+			}
+		}
+
 		let running = true;
+		// "Früher beenden" (stopGain > 0) gilt auch hier: Ist ein Ticket bekannt, entfällt die
+		// Anfrage für das andere, wenn es dafür unwahrscheinlich billig sein müsste – weniger als
+		// 30 % seines Anteils nach Fahrzeit plus 3 % des Gesamtpreises. An Umsteige- und
+		// Grenzbahnhöfen gilt das nicht: Dort sind solche Preise üblich. Gemessen mit
+		// test/search-bench.js: bis zu einem Drittel weniger Anfragen, kein Fund weniger.
+		const unlikely = (node, a, b) =>
+			stopGain > 0 && strength(node) < 1 ? 0.6 * scale() * (0.5 * share(a, b) + 0.05) : 0;
 		for (const [index, node] of nodes.entries()) {
 			const left = 2 * (nodes.length - index);
-			if (unknown(0, node)) running = await ask(0, node, left);
+			// Welches der beiden Tickets zuerst? Das schon bekannte; sonst das längere, denn es
+			// ist meist das teurere: Kostet es allein so viel wie die beste Lösung, entfällt die
+			// Anfrage für das andere. Bei drei und mehr Tickets bleibt es beim ersten zuerst,
+			// weil die zweite Phase die Tickets ab dem Start am häufigsten braucht.
+			const headFirst = !unknown(0, node) || (unknown(node, END) && (multi || share(0, node) >= share(node, END)));
+			const [first, second] = headFirst ? [[0, node], [node, END]] : [[node, END], [0, node]];
+			if (unknown(...first)) running = await ask(...first, left);
 			if (!running) break;
-			// Das zweite Ticket lohnt nur, wenn das erste allein noch unter der besten Lösung liegt.
+			if (!unknown(...second)) continue;
+			// Das andere Ticket lohnt nur, wenn das erste allein noch unter der besten Lösung liegt.
 			// Wird es später für eine Kette aus drei Tickets gebraucht, holt die zweite Phase es nach.
-			if (known(0, node) < bestTotal() - margin && unknown(node, END)) {
-				running = await ask(node, END, left - 1);
+			if (known(...first) + unlikely(node, ...second) < bestTotal() - margin) {
+				running = await ask(...second, left - 1);
 				if (!running) break;
+			} else if (Number.isFinite(known(...first))) {
+				spared++;
 			}
 		}
 
@@ -1054,7 +1104,9 @@
 			else if (states.includes("notFound")) stats.notFound++;
 		}
 		stats.asked = asked;
-		stats.answered = [...edgeState.values()].filter((state) => state === "priced").length;
+		stats.answered = [...edgeState].filter(([key, state]) => state === "priced" && !reused.has(key)).length;
+		stats.reused = reused.size;
+		stats.spared = spared;
 		// Teilstücke zwischen zwei Teilungsbahnhöfen: Die gibt es nur für drei und mehr Tickets.
 		stats.combos = [...edgeState.keys()].filter((key) => {
 			const [a, b] = key.split("-").map(Number);
