@@ -16,6 +16,7 @@
 		deutschlandTicket: false,
 		showDelays: true,
 		protect: true,
+		updateCheck: true, // auf GitHub nach einer neueren Version sehen
 		minSaving: "0", // "0" | "5" | "10" | "10%"
 		requestGap: "3", // Sekunden zwischen zwei Anfragen: "1.5" | "3" | "5"
 		stopGain: "1", // Suche endet, wenn höchstens noch so viele Euro zu holen sind: "0" | "1" | "2" | "5"
@@ -2011,6 +2012,52 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 	const delayCheck = el("input", { type: "checkbox" });
 	delayCheck.checked = DEFAULT_SETTINGS.showDelays;
 
+	// Updates: Den Vergleich mit GitHub macht der Hintergrunddienst (background.js) und legt
+	// das Ergebnis im Speicher ab; hier wird es nur angezeigt.
+	const RELEASE_URL = "https://github.com/Cosmic-Game-studios/gleisfuchs#aktualisieren";
+	const VERSION = chrome.runtime.getManifest?.().version ?? "";
+	const updateCheck = el("input", { type: "checkbox" });
+	updateCheck.checked = DEFAULT_SETTINGS.updateCheck;
+	const updateLine = el("p", { class: "foot" });
+	const newerThan = (a, b) => {
+		const [x, y] = [a, b].map((v) => String(v ?? "").split(".").map((part) => Number.parseInt(part, 10) || 0));
+		for (let i = 0; i < Math.max(x.length, y.length); i++) {
+			if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+		}
+		return false;
+	};
+	function showUpdate(state) {
+		const act = (label, onclick) => el("button", { type: "button", class: "link-btn", text: label, onclick });
+		if (state?.ready) {
+			// Die neue Fassung liegt schon im Ordner: ein Klick lädt Addon und Seite neu.
+			updateLine.replaceChildren(
+				`Version ${state.ready} liegt bereit. `,
+				act("Jetzt aktivieren", () => chrome.runtime.sendMessage({ type: "split-ticket:apply-update" }).catch(() => {}))
+			);
+		} else if (state?.latest && newerThan(state.latest, VERSION)) {
+			updateLine.replaceChildren(
+				`Version ${state.latest} ist auf GitHub verfügbar (du hast ${VERSION}). `,
+				el("a", { href: RELEASE_URL, target: "_blank", rel: "noopener noreferrer", text: "So aktualisierst du" })
+			);
+		} else {
+			const checked = state?.checkedAt && updateCheck.checked ? ` · zuletzt geprüft ${clock(state.checkedAt)} Uhr` : "";
+			updateLine.replaceChildren(
+				`Version ${VERSION}${state?.latest ? " · aktuell" : ""}${checked}. `,
+				...(updateCheck.checked
+					? [act("Jetzt prüfen", async () => {
+							updateLine.textContent = "Prüfe …";
+							const answer = await chrome.runtime.sendMessage({ type: "split-ticket:check-update" }).catch(() => null);
+							showUpdate(answer?.state ?? null);
+						})]
+					: [])
+			);
+		}
+	}
+	chrome.storage.local.get("update").then(({ update }) => showUpdate(update)).catch(() => {});
+	chrome.storage.onChanged?.addListener((changes) => {
+		if (changes.update) showUpdate(changes.update.newValue);
+	});
+
 	settingsFold.append(
 		el("div", {}, [
 			el("div", { class: "settings-body" }, [
@@ -2026,6 +2073,8 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 				el("label", { class: "switch" }, ["Typische Verspätung auf bahn.de zeigen", delayCheck, el("i")]),
 				el("label", { class: "switch" }, ["Schutzpause, wenn bahn.de ablehnt", protectCheck, el("i")]),
 				protectHint,
+				el("label", { class: "switch" }, ["Auf GitHub nach Updates sehen", updateCheck, el("i")]),
+				updateLine,
 				tallyLine,
 				linkToggle,
 				el("p", {
@@ -2445,6 +2494,7 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 				deutschlandTicket: ticketCheck.checked,
 				showDelays: delayCheck.checked,
 				protect: protectCheck.checked,
+				updateCheck: updateCheck.checked,
 				minSaving: minSaving.value,
 				requestGap: requestGap.value,
 				stopGain: stopGain.value,
@@ -3234,6 +3284,7 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 		ticketCheck.checked = saved.deutschlandTicket;
 		delayCheck.checked = saved.showDelays;
 		protectCheck.checked = saved.protect;
+		updateCheck.checked = saved.updateCheck;
 		minSaving.value = saved.minSaving;
 		requestGap.value = saved.requestGap;
 		stopGain.value = saved.stopGain;
@@ -4426,6 +4477,11 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 	setInterval(tick, 1000);
 
 	chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+		// Der Hintergrunddienst fragt vor einem Update, ob das Addon hier gerade läuft.
+		if (message?.type === "split-ticket:ping") {
+			sendResponse({ ok: true });
+			return;
+		}
 		if (message?.type !== "split-ticket:toggle") return;
 		toggle();
 		// Antwort, damit der Hintergrunddienst weiß, dass das Panel hier läuft.

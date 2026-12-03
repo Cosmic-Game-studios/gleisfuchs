@@ -45,7 +45,8 @@ Teilstrecke einzeln suchen. Das nimmt Gleisfuchs ab.
   der Fahrt: **Spare 31,92 €** oder **Kein Split-Vorteil**.
 - Die Teil-Tickets öffnen sich auf Wunsch als ganz normale Buchung auf bahn.de. Gekauft wird
   dort, nicht im Addon.
-- Es gibt keinen Server: Das Addon läuft nur in deinem Browser und spricht nur mit bahn.de.
+- Es gibt keinen Server: Das Addon läuft nur in deinem Browser. Es spricht mit bahn.de und
+  sieht – abschaltbar – auf GitHub nach, ob es eine neuere Version gibt.
 
 <div align="center">
 <img src="docs/demo.gif" width="720" alt="Bildschirmaufnahme: Klick auf Split-Sparpreis, die Suche läuft Bahnhof für Bahnhof, am Ende steht Spare 31,92 € mit zwei Tickets über Leipzig.">
@@ -79,10 +80,51 @@ Tipp: Über das Puzzle-Symbol in Chrome lässt sich das Addon-Symbol anheften.
 | Abstand zwischen Anfragen | 1,5, 3 oder 5 Sekunden. Größer ist langsamer, wird aber seltener abgelehnt. | 3 Sekunden |
 | Schutzpause | Wartet nach einer Ablehnung von bahn.de, statt weiterzufragen. | an |
 | Typische Verspätung | Zeigt Durchschnittswerte je Fernzug in der Liste. | an |
+| Auf GitHub nach Updates sehen | Vergleicht alle sechs Stunden die eigene Version mit der auf GitHub. | an |
 
-**Aktualisieren:** neue Fassung herunterladen, den Ordner ersetzen und auf `chrome://extensions`
-beim Addon auf den Kreispfeil klicken. **Entfernen:** dort auf „Entfernen“; damit ist auch
-alles Gespeicherte weg.
+**Entfernen:** auf `chrome://extensions` beim Addon auf „Entfernen“; damit ist auch alles
+Gespeicherte weg.
+
+### Aktualisieren
+
+Das Addon vergleicht sich selbst mit GitHub. Gibt es dort eine neuere Version, trägt das
+Addon-Symbol das Abzeichen **neu**, und in den Einstellungen steht zum Beispiel
+„Version 1.20.0 ist auf GitHub verfügbar“.
+
+Ganz von selbst einspielen kann ein Addon, das als Ordner geladen ist, eine neue Version
+nicht: Chrome erlaubt Erweiterungen weder, ihren eigenen Ordner zu überschreiben, noch
+Programmcode aus dem Netz nachzuladen. Deshalb holt ein kleines Skript die Dateien, und das
+Addon erledigt den Rest:
+
+```mermaid
+flowchart LR
+    G[("GitHub<br/>main")] -- "stündlich:<br/>tools/update" --> O["Ordner auf<br/>deinem Rechner"]
+    O -- "Addon sieht alle 5 Minuten nach:<br/>neuere Version im Ordner?" --> A["Addon lädt<br/>sich selbst neu"]
+    G -. "alle 6 Stunden:<br/>nur Versionsnummer" .-> H["Hinweis im Addon:<br/>Abzeichen „neu“"]
+```
+
+**Einmal einrichten, danach automatisch** (Windows, im Ordner von Gleisfuchs):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\update.ps1 -Einrichten
+```
+
+Das legt in der Windows-Aufgabenplanung die Aufgabe „Gleisfuchs Update“ an, die jede Stunde
+die neueste Fassung holt. `-Entfernen` schaltet sie wieder ab. Auf macOS und Linux dasselbe
+mit `tools/update.sh`, zum Beispiel stündlich per cron: `0 * * * * /pfad/zu/gleisfuchs/tools/update.sh`
+
+**Oder von Hand:** `tools\update.ps1` bzw. `tools/update.sh` einmal ausführen (ohne Git lädt
+das Skript die ZIP-Datei und ersetzt den Addon-Ordner) – oder wie beim Einrichten die ZIP-Datei
+laden und den Ordner ersetzen.
+
+Liegt die neue Fassung im Ordner, lädt sich das Addon innerhalb von fünf Minuten selbst neu.
+Ist gerade ein bahn.de-Tab offen, wartet es damit, um keine Suche und keine Buchung zu stören:
+In den Einstellungen steht dann „Version … liegt bereit · Jetzt aktivieren“.
+
+Gut zu wissen: Das automatische Update führt aus, was im Hauptzweig dieses Repositorys steht.
+Wer das nicht möchte, richtet die Aufgabe nicht ein und aktualisiert von Hand. Für den
+Vergleich ruft das Addon nur die öffentliche Datei `manifest.json` von
+`raw.githubusercontent.com` ab – ohne Kennung und ohne Daten über dich oder deine Suchen.
 
 ## Benutzen
 
@@ -262,7 +304,8 @@ Das Addon benutzt dieselben Adressen, die die Internetseite von bahn.de selbst b
 gibt dafür keine öffentliche Beschreibung der Bahn; die Formate sind an
 [db-vendo-client](https://github.com/public-transport/db-vendo-client) angelehnt. Alle
 Anfragen gehen an `https://www.bahn.de/web/api/…` (auf int.bahn.de entsprechend), also an
-denselben Server, auf dem du gerade bist – nie an einen anderen.
+denselben Server, auf dem du gerade bist. Die einzige Anfrage an eine andere Adresse ist der
+Versionsvergleich mit GitHub (siehe [Aktualisieren](#aktualisieren)).
 
 | Adresse | Art | Wozu | Wann |
 | --- | --- | --- | --- |
@@ -282,9 +325,9 @@ So sieht eine Anfrage aus:
 - Nach 20 Sekunden ohne Antwort gilt sie als gescheitert.
 
 Was das Addon **nicht** tut: Es bucht nichts, meldet sich nirgends an, liest keine
-Zahlungs- oder Kontodaten und ruft keine Seiten außerhalb von bahn.de auf. Die einzigen
-Berechtigungen sind `storage` (Einstellungen und Gedächtnis) und `activeTab` (Klick auf das
-Addon-Symbol).
+Zahlungs- oder Kontodaten und schickt nichts über dich oder deine Suchen an andere Server. Die
+einzigen Berechtigungen sind `storage` (Einstellungen und Gedächtnis), `activeTab` (Klick auf
+das Addon-Symbol) und `alarms` (Zeitgeber für die Update-Prüfung).
 
 ## Schutzmaßnahmen
 
@@ -366,6 +409,7 @@ deinen Browser; das Addon sendet keine Daten an andere Server.
 | Zeitpunkte der eigenen Anfragen (für Abstand und Obergrenze) | 10 Minuten |
 | Stand der Schutzpause | bis zur nächsten erfolgreichen Anfrage |
 | Gelernte Preisverhältnisse je Bahnhofspaar, Zähler der Suchen | 60 Tage, höchstens 300 Paare |
+| Neueste Versionsnummer von GitHub und Zeitpunkt der Prüfung | bis zur nächsten Prüfung |
 
 Ein gemerkter Preis kann also bis zu einer Stunde alt sein. Den aktuellen zeigt bahn.de beim
 Buchen.
@@ -435,7 +479,8 @@ des Addons (Regler-Symbol).
 | `split-ticket-addon/src/content.js` | Oberfläche, Anfrage-Schleuse, Gedächtnis und Schutzpause auf bahn.de |
 | `split-ticket-addon/src/page-bridge.js` | Liest im Seitenkontext die Antworten von bahn.de mit |
 | `split-ticket-addon/src/delays.js`, `delay-data.js` | Typische Verspätung je Fernzug |
-| `split-ticket-addon/src/background.js` | Klick auf das Addon-Symbol, Tickets in neuen Tabs öffnen |
+| `split-ticket-addon/src/background.js` | Klick auf das Addon-Symbol, Tickets in neuen Tabs öffnen, Update-Prüfung |
+| `tools/update.ps1`, `tools/update.sh` | Holt die neueste Fassung von GitHub in den Ordner |
 | `test/core.test.js` | Tests der Rechenlogik mit einer aufgezeichneten bahn.de-Antwort |
 | `test/vorschau.html` | Oberfläche mit erfundenen Daten, ohne bahn.de |
 | `test/search-bench.js` | Vergleichsmessung der Suche: Anfragen und Treffer über viele erfundene Preisgefüge |
