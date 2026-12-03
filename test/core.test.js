@@ -1215,3 +1215,61 @@ test("über das Ziel hinaus: günstigeres Ticket bis zu einem späteren Halt des
 		blocked
 	);
 });
+
+test("Gedächtnis: schon bekannte Preise kosten keine Anfrage und zählen als wiederverwendet", async () => {
+	const DORTMUND = "8000080";
+	const prices = (from, to) => (to === DORTMUND ? 12.99 : from === DORTMUND ? 9.99 : 20);
+	const fresh = await run(createApi(prices), OPTS, { multi: false });
+	const api = createApi(prices);
+	// Beide Tickets über Dortmund hat bahn.de schon einmal geliefert (z. B. von der Seite mitgelesen).
+	api.peekDay = async (body) => {
+		const from = extIdOf(body.abfahrtsHalt);
+		const to = extIdOf(body.ankunftsHalt);
+		if ((from === "8011160" && to === DORTMUND) || (from === DORTMUND && to === "8000207")) {
+			return { verbindungen: [sliceVerbindung(from, to, prices(from, to))] };
+		}
+		return null;
+	};
+	const found = [];
+	const result = await run(api, OPTS, { multi: false, onProgress: (p) => p.phase === "found" && found.push(p.option) });
+	assert.equal(result.options[0].total.toFixed(2), fresh.options[0].total.toFixed(2));
+	assert.equal(result.stats.reused, 2);
+	// Der Fund aus dem Gedächtnis steht sofort da, vor der ersten Anfrage.
+	assert.equal(found[0].total.toFixed(2), "22.98");
+	const searches = (a) => a.calls.filter((c) => c.type === "search");
+	// Die bekannten Teilstrecken werden nicht noch einmal gefragt.
+	assert.ok(!searches(api).some((c) => extIdOf(c.body.abfahrtsHalt) === DORTMUND && extIdOf(c.body.ankunftsHalt) === "8000207"));
+});
+
+test("erste Phase: das längere Ticket zuerst – ist es allein zu teuer, entfällt das andere", async () => {
+	const DORTMUND = "8000080";
+	// Dortmund liegt kurz vor dem Ziel: Das lange Ticket Berlin → Dortmund kostet schon 80 €.
+	const prices = (from, to) => (from === "8011160" && to === DORTMUND ? 80 : 30);
+	const api = createApi(prices);
+	const result = await Core.analyze({
+		verbindung: { ...verbindung, angebotsPreis: { betrag: 70, waehrung: "EUR" } },
+		opts: OPTS, api, sleep: async () => {}, multi: false,
+	});
+	const asked = api.calls.filter((c) => c.type === "search").map((c) => `${extIdOf(c.body.abfahrtsHalt)}-${extIdOf(c.body.ankunftsHalt)}`);
+	assert.ok(asked.includes(`8011160-${DORTMUND}`));
+	assert.ok(!asked.includes(`${DORTMUND}-8000207`));
+	assert.ok(result.stats.spared >= 1);
+});
+
+test("Früher beenden: spart in der ersten Phase Anfragen, ohne den besten Fund zu verlieren", async () => {
+	const DORTMUND = "8000080";
+	const prices = (from, to) => (to === DORTMUND ? 32.99 : from === DORTMUND ? 9.99 : 60);
+	const count = async (stopGain) => {
+		const api = createApi(prices);
+		const result = await Core.analyze({
+			verbindung: { ...verbindung, angebotsPreis: { betrag: 70, waehrung: "EUR" } },
+			opts: OPTS, api, sleep: async () => {}, multi: false, stopGain,
+		});
+		return { requests: api.calls.filter((c) => c.type === "search").length, best: result.options[0] };
+	};
+	const exact = await count(0);
+	const early = await count(1);
+	assert.equal(early.best.total.toFixed(2), exact.best.total.toFixed(2));
+	assert.equal(early.best.station.name, "Dortmund Hbf");
+	assert.ok(early.requests <= exact.requests);
+});
