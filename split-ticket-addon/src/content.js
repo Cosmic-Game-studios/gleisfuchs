@@ -571,8 +571,13 @@
 		})
 		.catch(() => {});
 
-	const resultKey = (journey, opts) =>
-		JSON.stringify([journey.legs.map((leg) => [leg.name, leg.departure, leg.from?.id]), opts, stopGain.value]);
+	const resultKey = (journey, opts) => JSON.stringify([
+		journey.legs.map((leg) => [leg.name, leg.departure, leg.from?.id]),
+		opts,
+		stopGain.value,
+		// Alte Ergebnisse mit falscher D-Ticket-Abdeckung nicht erneut anzeigen.
+		...(opts.travelClass === 1 && opts.deutschlandTicket ? ["first-class-dticket-v2"] : []),
+	]);
 
 	function recallResult(journey, opts) {
 		const entry = checkedResults[resultKey(journey, opts)];
@@ -4055,6 +4060,8 @@ h3 { margin: 6px 0 -2px; font-size: 13px; font-weight: 600; letter-spacing: 0; t
 							"Bisher ist das durchgehende Ticket am günstigsten.",
 							"Die Prüfung ist nicht abgeschlossen – weitere Aufteilungen sind noch offen."
 						)
+				: originalPrice.amount === null
+					? verdict("Preis für das durchgehende Ticket unbekannt.", "Prüfe den Preis auf bahn.de.")
 				: incomplete
 					? verdict(
 							"Die Prüfung war nicht vollständig.",

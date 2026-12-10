@@ -391,6 +391,32 @@ test("Deutschlandticket: Regionalverkehr kostet nichts, Fernverkehr schon", () =
 	assert.equal(Core.effectivePrice(flix, withTicket).amount, 10);
 });
 
+test("Deutschlandticket: freigegebener ICE bleibt in der 1. Klasse kostenpflichtig", async () => {
+	const halt = (extId, name, times) => ({ id: `A=1@O=${name}@L=${extId}@`, extId, name, ...times });
+	const departure = "2026-12-10T09:00:00";
+	const arrival = "2026-12-10T10:00:00";
+	const trip = {
+		verbindungsAbschnitte: [{
+			verkehrsmittel: { typ: "PUBLICTRANSPORT", name: "ICE 1712", produktGattung: "ICE", kategorie: "ICE" },
+			abfahrtsZeitpunkt: departure,
+			ankunftsZeitpunkt: arrival,
+			halte: [
+				halt("8010304", "Rostock Hbf", { abfahrtsZeitpunkt: departure }),
+				halt("8010338", "Stralsund Hbf", { ankunftsZeitpunkt: arrival }),
+			],
+		}],
+	};
+	const fare = { ...trip, angebotsPreis: { betrag: 49.9, waehrung: "EUR" } };
+	const analyze = (travelClass, verbindung = fare) => Core.analyze({
+		verbindung,
+		opts: { ...OPTS, travelClass, deutschlandTicket: true },
+		api: {},
+	});
+	assert.deepEqual((await analyze(2)).originalPrice, { amount: 0, coveredByDeutschlandTicket: true });
+	assert.deepEqual((await analyze(1)).originalPrice, { amount: 49.9, coveredByDeutschlandTicket: false });
+	assert.deepEqual((await analyze(1, trip)).originalPrice, { amount: null, coveredByDeutschlandTicket: false });
+});
+
 test("bookingUrl führt zur bahn.de-Suche der Teilstrecke", () => {
 	const journey = Core.normalizeJourney(sliceVerbindung("8000080", "8000207", 9.99));
 	const url = Core.bookingUrl(journey, { ...OPTS, bahnCard: 50 });
@@ -1071,6 +1097,48 @@ test("Deutschlandticket: Nahverkehr hinter dem Umstieg kostet weder Geld noch ei
 	assert.equal(best.total, 20);
 	assert.equal(best.prices.at(-1).coveredByDeutschlandTicket, true);
 	assert.deepEqual(best.segments.at(-1).legs.map((leg) => leg.name), ["RE 1"]);
+});
+
+test("Deutschlandticket: beide Teil-Tickets in der 1. Klasse bepreisen", async () => {
+	const dortmund = "8000080";
+	const koeln = "8000207";
+	const asRegional = (trip) => ({
+		...trip,
+		verbindungsAbschnitte: trip.verbindungsAbschnitte.map((section) =>
+			section.verkehrsmittel.name === "IC 2040"
+				? { ...section, verkehrsmittel: { ...section.verkehrsmittel, name: "RE 1", produktGattung: "REGIONAL", kategorie: "RE" } }
+				: section
+		),
+	});
+	const calls = [];
+	const api = {
+		search: async (body) => {
+			const from = extIdOf(body.abfahrtsHalt);
+			const to = extIdOf(body.ankunftsHalt);
+			calls.push([from, to, body.klasse]);
+			const amount = from === dortmund && to === koeln ? 5 : to === dortmund ? 20 : 100;
+			return { verbindungen: [asRegional(sliceVerbindung(from, to, amount))] };
+		},
+	};
+	const analyze = (travelClass) => Core.analyze({
+		verbindung: asRegional(verbindung),
+		opts: { ...OPTS, travelClass, deutschlandTicket: true },
+		api,
+		sleep: async () => {},
+		multi: false,
+	});
+	const first = await analyze(1);
+	assert.ok(calls.some(([from, to, klasse]) => from === dortmund && to === koeln && klasse === "KLASSE_1"));
+	assert.equal(first.options[0].total, 25);
+	assert.deepEqual(first.options[0].prices, [
+		{ amount: 20, coveredByDeutschlandTicket: false },
+		{ amount: 5, coveredByDeutschlandTicket: false },
+	]);
+	calls.length = 0;
+	const second = await analyze(2);
+	assert.ok(!calls.some(([from, to]) => from === dortmund && to === koeln));
+	assert.equal(second.options[0].total, 20);
+	assert.deepEqual(second.options[0].prices[1], { amount: 0, coveredByDeutschlandTicket: true });
 });
 
 test("andere Züge: beide Teilstrecken mit anderem Zug werden kombiniert, ohne weitere Anfrage", async () => {

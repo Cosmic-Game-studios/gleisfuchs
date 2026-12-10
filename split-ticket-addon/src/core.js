@@ -620,10 +620,13 @@
 		return !LONG_DISTANCE.includes(leg.product) || isOnDeutschlandTicketIcRoute(leg);
 	}
 
+	// Das Deutschlandticket allein deckt keine Fahrt in der 1. Klasse ab.
+	const usesDeutschlandTicketCoverage = (opts) => opts.deutschlandTicket && opts.travelClass !== 1;
+
 	/** Preis, den der Reisende für diese Fahrt wirklich zahlt. null = unbekannt. */
 	function effectivePrice(journey, opts) {
 		if (
-			opts.deutschlandTicket &&
+			usesDeutschlandTicketCoverage(opts) &&
 			journey.legs.every(isLegCoveredByDeutschlandTicket)
 		) {
 			return { amount: 0, coveredByDeutschlandTicket: true };
@@ -708,7 +711,7 @@
 		const allSplitPoints = extractSplitPoints(original);
 		// Mit Deutschlandticket ist der Umstieg zwischen Nah- und Fernverkehr der wichtigste
 		// Teilungspunkt: Auf der einen Seite kostet die Fahrt dann nichts.
-		if (opts.deutschlandTicket) {
+		if (usesDeutschlandTicketCoverage(opts)) {
 			for (const point of allSplitPoints) {
 				if (!point.transfer) continue;
 				const before = original.legs[point.firstTrains.length - 1];
@@ -779,7 +782,7 @@
 		const legCount = original.legs.length;
 		// Kanten, deren Preis ohne Anfrage feststeht (mit Deutschlandticket abgedeckt).
 		const free = new Set();
-		if (opts.deutschlandTicket) {
+		if (usesDeutschlandTicketCoverage(opts)) {
 			// Liegt vor oder hinter einem Umstieg nur Nahverkehr, braucht es dafür kein Ticket –
 			// und keine Anfrage: Die Züge und Zeiten stehen schon in der Fahrt selbst.
 			const covered = { amount: 0, coveredByDeutschlandTicket: true };
@@ -803,6 +806,8 @@
 		const edgeSpec = (a, b) => {
 			const start = a === 0 ? null : splitPoints[a - 1];
 			const stop = b === END ? null : splitPoints[b - 1];
+			// Die Originalfahrt ist keine abfragbare Teilstrecke, auch wenn ihr Preis fehlt.
+			if (!start && !stop) return null;
 			let trains;
 			if (!start) trains = stop.firstTrains;
 			else if (!stop) trains = start.secondTrains;
